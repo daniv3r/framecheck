@@ -6,7 +6,7 @@ from pathlib import Path
 def chunk(name, data):
     return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
 
-def make(path, changed=False, width=64, height=48, metadata=False):
+def make(path, changed=False, width=64, height=48, metadata=False, source_type=None, source_namespace='http://iptc.org/std/Iptc4xmpExt/2008-02-29/', malformed=False):
     rows = bytearray()
     for y in range(height):
         rows.append(0)
@@ -16,7 +16,13 @@ def make(path, changed=False, width=64, height=48, metadata=False):
     # TIFF IFD0: Make = "FrameCheck". Synthetic metadata, not a camera claim.
     tiff = b'II' + struct.pack('<HIH', 42, 8, 1) + struct.pack('<HHII', 0x010f, 2, 11, 26) + struct.pack('<I', 0) + b'FrameCheck\0'
     exif = chunk(b'eXIf', tiff) if metadata else b''
-    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + exif + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    xmp = b''
+    if source_type:
+        xml = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:Iptc4xmpExt="' + source_namespace + '" Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/' + source_type + '"/></rdf:RDF></x:xmpmeta>').encode()
+        if malformed:
+            xml = b'<broken>'
+        xmp = chunk(b'iTXt', b'XML:com.adobe.xmp\0\0\0\0\0' + xml)
+    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + exif + xmp + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 root = Path(__file__).parent
 make(root / 'original.png')
@@ -24,3 +30,7 @@ make(root / 'identical.png')
 make(root / 'altered.png', changed=True)
 make(root / 'different-size.png', width=32, height=48)
 make(root / 'metadata.png', metadata=True)
+make(root / 'declared-generated.png', source_type='trainedAlgorithmicMedia')
+make(root / 'declared-edited.png', source_type='compositeWithTrainedAlgorithmicMedia')
+make(root / 'wrong-namespace.png', source_type='trainedAlgorithmicMedia', source_namespace='http://example.org/not-iptc/')
+make(root / 'malformed-xmp.png', source_type='trainedAlgorithmicMedia', malformed=True)

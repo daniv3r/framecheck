@@ -1,1 +1,3 @@
 - 2027-01-01 | fail | x1 | vite-detector-dev-reload | First lazy detector load triggered Vite dependency optimization and reloaded the page, clearing the session. Verify inference using the production build and preview server.
+- 2027-01-01 | works | x1 | exifr-raw-png-xmp | Raw PNG XMP from exifr includes the iTXt chunk header and nulls before XML. Strip the prefix before parsing the XML and validate the metadata namespace, not just its prefix.
+- 2027-01-01 | fail | x1 | exifr-node-path-stat | On Node 26 exifr's file-path reader failed in FileHandle.stat. Read fixture bytes with node:fs and pass the buffer to exifr instead.
