@@ -39,7 +39,8 @@ export default function C2paInspection({ file }: { file: File }) {
   return <section aria-label="Content Credentials">
     <h3>Content Credentials (C2PA)</h3>
     <p>Check embedded credentials locally. The first check loads a 9.3 MB runtime from this site. Remote manifests and certificate status are not fetched. A signature does not establish that the image depicts real events.</p>
-    {state === 'running' ? <p role="status">Checking Content Credentials…</p> : <button onClick={() => {void check();}}>{state === 'idle' ? 'Check Content Credentials' : 'Check again'}</button>}
+    <button aria-disabled={state === 'running'} onClick={() => {if (state !== 'running') void check();}}>{state === 'running' ? 'Checking Content Credentials…' : state === 'idle' ? 'Check Content Credentials' : 'Check again'}</button>
+    {state === 'running' && <p role="status">Checking Content Credentials…</p>}
     {state === 'absent' && <p role="status">No embedded manifest found. Remote manifests were not checked.</p>}
     {state === 'remote' && <p role="status">A remote manifest was referenced but not fetched. Integrity and signer trust are unknown.</p>}
     {state === 'valid' && <p role="status">Manifest present. Signature and content binding passed the local integrity check. Signer trust is unknown.</p>}
