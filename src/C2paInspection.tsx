@@ -40,12 +40,12 @@ export default function C2paInspection({ file }: { file: File }) {
     <h3>Content Credentials (C2PA)</h3>
     <p>Check embedded credentials locally. The first check loads a 9.3 MB runtime from this site. Remote manifests and certificate status are not fetched. A signature does not establish that the image depicts real events.</p>
     <button aria-disabled={state === 'running'} onClick={() => {if (state !== 'running') void check();}}>{state === 'running' ? 'Checking Content Credentials…' : state === 'idle' ? 'Check Content Credentials' : 'Check again'}</button>
-    {state === 'running' && <p role="status">Checking Content Credentials…</p>}
-    {state === 'absent' && <p role="status">No embedded manifest found. Remote manifests were not checked.</p>}
-    {state === 'remote' && <p role="status">A remote manifest was referenced but not fetched. Integrity and signer trust are unknown.</p>}
-    {state === 'valid' && <p role="status">Manifest present. Signature and content binding passed the local integrity check. Signer trust is unknown.</p>}
-    {state === 'invalid' && <p role="status">Manifest present. Signature or content binding failed the local integrity check. Signer trust is unknown.</p>}
-    {state === 'unknown' && <p role="status">Manifest present, but integrity could not be determined. Signer trust is unknown.</p>}
+    <p role="status">{state === 'running' ? 'Checking Content Credentials…' :
+      state === 'absent' ? 'No embedded manifest found. Remote manifests were not checked.' :
+      state === 'remote' ? 'A remote manifest was referenced but not fetched. Integrity and signer trust are unknown.' :
+      state === 'valid' ? 'Manifest present. Signature and content binding passed the local integrity check. Signer trust is unknown.' :
+      state === 'invalid' ? 'Manifest present. Signature or content binding failed the local integrity check. Signer trust is unknown.' :
+      state === 'unknown' ? 'Manifest present, but integrity could not be determined. Signer trust is unknown.' : ''}</p>
     {state === 'unsupported' && <p role="alert">Content Credentials checking is unsupported in this browser.</p>}
     {state === 'error' && <p role="alert">Content Credentials could not be read or verified. Try again or use a supported browser.</p>}
   </section>;
