@@ -48,6 +48,57 @@ test('finishing an import after the selected photo is removed selects the remain
   await expect(page.getByText('Your photos, your call.')).toHaveCount(0);
 });
 
+test('a second picker selection waits for the first decode and is imported in order', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLImageElement.prototype.decode;
+    let first = true;
+    HTMLImageElement.prototype.decode = function () {
+      if (first) {
+        first = false;
+        return new Promise<void>((resolve, reject) => { (window as any).finishFirstDecode = () => { void original.call(this).then(resolve, reject); }; });
+      }
+      return original.call(this);
+    };
+  });
+  await page.goto('/');
+  const data = await readFile('tests/fixtures/original.png');
+  await page.locator('input[type=file]').setInputFiles({name:'first.png',mimeType:'image/png',buffer:data});
+  await expect.poll(() => page.evaluate(() => typeof (window as any).finishFirstDecode)).toBe('function');
+  await expect(page.getByRole('status')).toHaveText('Importing selected photos…');
+  await page.locator('input[type=file]').setInputFiles({name:'second.png',mimeType:'image/png',buffer:data});
+  await page.locator('input[type=file]').setInputFiles({name:'bad.txt',mimeType:'text/plain',buffer:Buffer.from('unsupported')});
+  await page.locator('input[type=file]').setInputFiles({name:'third.png',mimeType:'image/png',buffer:data});
+  await page.evaluate(() => (window as any).finishFirstDecode());
+  await expect(page.getByRole('button', {name:'Remove first.png'})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Remove second.png'})).toBeVisible();
+  await expect(page.getByRole('button', {name:'Remove third.png'})).toBeVisible();
+  await expect(page.locator('.card strong')).toHaveText(['first.png', 'second.png', 'third.png']);
+  await expect(page.getByRole('alert')).toContainText('bad.txt: unsupported format');
+  await expect(page.getByRole('status')).toHaveCount(0);
+});
+
+test('comparison pan stays in Compare and cannot hide Select or Inspect photos', async ({ page }) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles(['tests/fixtures/original.png', 'tests/fixtures/altered.png']);
+  await page.getByRole('button', {name:'Compare', exact:true}).click();
+  await page.getByRole('slider', {name:/Zoom/}).focus();
+  await page.keyboard.press('End');
+  const pan = page.getByRole('button', {name:'Pan ←'});
+  await pan.focus();
+  for (let i=0; i<30; i++) await page.keyboard.press('Enter');
+  const compareImage = page.locator('.stage img').first();
+  await expect(compareImage).toHaveAttribute('style', /translate\(600px, 0px\) scale\(4\)/);
+  for (const mode of ['Select', 'Inspect']) {
+    await page.getByRole('button', {name:mode, exact:true}).click();
+    const image = page.locator('.stage img');
+    await expect(image).toHaveCSS('transform', 'none');
+    await expect(page.locator('.stage')).toHaveCSS('touch-action', 'auto');
+  }
+  await page.getByRole('button', {name:'Compare', exact:true}).click();
+  await expect(page.locator('.stage img').first()).toHaveAttribute('style', /translate\(600px, 0px\) scale\(4\)/);
+});
+
 test('WebP metadata shows an unsupported state while the file remains available to compare and inspect', async ({ page }) => {
   await page.goto('/');
   const webp = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 2; return c.toDataURL('image/webp').split(',')[1]; });

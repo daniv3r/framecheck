@@ -52,13 +52,16 @@ function Difference({ a, b, threshold, opacity }: { a: Photo; b: Photo; threshol
 export default function App() {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const photosRef = useRef<Photo[]>([]);
-  const busyRef = useRef(false);
+  const importQueue = useRef<File[][]>([]);
+  const processingImports = useRef(false);
+  const [importing, setImporting] = useState(false);
   const [selection, setSelection] = useState({a:'', b:''}); const {a, b} = selection; const [winner, setWinner] = useState('');
   const [mode, setMode] = useState<Mode>('select'); const [view, setView] = useState<View>('slider');
   const [battle, setBattle] = useState(() => startBattle([]));
   const [fraction, setFraction] = useState(50); const [toggle, setToggle] = useState(false);
   const [zoom, setZoom] = useState(1); const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef<{x: number; y: number; px: number; py: number} | null>(null);
+  useEffect(() => { drag.current = null; }, [mode, view]);
   const [threshold, setThreshold] = useState(0); const [opacity, setOpacity] = useState(100);
   const [message, setMessage] = useState(''); const [metadataState, setMetadata] = useState<{state: string; photoId: string; fields?: Record<string, unknown>}>({state: 'idle', photoId: ''});
   const detector = useRef<Worker | null>(null);
@@ -80,15 +83,15 @@ export default function App() {
     }).catch(() => { if (!cancelled) setMetadata({state: 'error', photoId: A.id}); });
     return () => { cancelled = true; };
   }, [A?.id, mode]);
-  async function addFiles(files: FileList | null) {
-    if (!files || busyRef.current) return;
-    busyRef.current = true; const added: Photo[] = []; const errors: string[] = [];
-    for (const file of Array.from(files)) {
+  async function addFiles(files: File[]) {
+    const added: Photo[] = []; const errors: string[] = [];
+    for (const file of files) {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { errors.push(`${file.name}: unsupported format`); continue; }
-      const url = URL.createObjectURL(file);
+      let url = ''; let preview = '';
       try {
+        url = URL.createObjectURL(file);
         const image = new Image(); image.src = url; await image.decode();
-        let preview = url;
+        preview = url;
         const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
         if (scale < 1) {
           const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -99,12 +102,30 @@ export default function App() {
         }
         added.push({id: crypto.randomUUID(), file, url, preview, width: image.naturalWidth, height: image.naturalHeight, shortlisted: false});
       }
-      catch { URL.revokeObjectURL(url); errors.push(`${file.name}: could not decode`); }
+      catch { if (url) URL.revokeObjectURL(url); if (preview && preview !== url) URL.revokeObjectURL(preview); errors.push(`${file.name}: could not decode`); }
     }
     const next = [...photosRef.current, ...added]; photosRef.current = next; setPhotos(next);
     if (added.length) setBattle(startBattle(next.map(p => p.id)));
     setSelection(previous => reconcileSelection(next, previous));
-    setMessage(errors.join(' · ')); busyRef.current = false;
+    return errors;
+  }
+  function enqueueFiles(files: FileList | null) {
+    const batch = Array.from(files ?? []);
+    if (!batch.length) return;
+    importQueue.current.push(batch);
+    if (processingImports.current) return;
+    processingImports.current = true; setImporting(true); setMessage('');
+    void (async () => {
+      const errors: string[] = [];
+      try {
+        while (importQueue.current.length) {
+          const next = importQueue.current.shift()!;
+          try { errors.push(...await addFiles(next)); }
+          catch { errors.push('A photo batch could not be imported.'); }
+          if (errors.length) setMessage(errors.join(' · '));
+        }
+      } finally { processingImports.current = false; setImporting(false); }
+    })();
   }
   function remove(id: string) {
     const photo = photosRef.current.find(p => p.id === id); if (photo) { URL.revokeObjectURL(photo.url); if (photo.preview !== photo.url) URL.revokeObjectURL(photo.preview); }
@@ -139,18 +160,19 @@ export default function App() {
     worker.postMessage(A.file);
   }
   const transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
-  const image = (p: Photo, extra = '') => <img className={extra} src={p.preview} alt={p.file.name} draggable={false} style={{transform}} />;
+  const image = (p: Photo, extra = '') => <img className={extra} src={p.preview} alt={p.file.name} draggable={false} style={mode === 'compare' ? {transform} : undefined} />;
   function slideAt(e: React.PointerEvent<HTMLDivElement>) { const rect = e.currentTarget.getBoundingClientRect(); setFraction(Math.max(0, Math.min(100, (e.clientX - rect.left) / rect.width * 100))); }
-  function stagePointerDown(e: React.PointerEvent<HTMLDivElement>) { if (mode === 'battle' || (mode === 'compare' && view === 'difference')) return; if (mode === 'compare' && view === 'slider' && zoom === 1) { e.currentTarget.setPointerCapture(e.pointerId); slideAt(e); } else if (zoom > 1) { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; } }
-  function stagePointerMove(e: React.PointerEvent<HTMLDivElement>) { if (drag.current) setPan({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y }); else if (e.currentTarget.hasPointerCapture(e.pointerId) && mode === 'compare' && view === 'slider' && zoom === 1) slideAt(e); }
+  function stagePointerDown(e: React.PointerEvent<HTMLDivElement>) { if (mode !== 'compare' || view === 'difference') return; if (view === 'slider' && zoom === 1) { e.currentTarget.setPointerCapture(e.pointerId); slideAt(e); } else if (zoom > 1) { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y }; } }
+  function stagePointerMove(e: React.PointerEvent<HTMLDivElement>) { if (mode !== 'compare' || view === 'difference') return; if (drag.current) setPan({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y }); else if (e.currentTarget.hasPointerCapture(e.pointerId) && view === 'slider' && zoom === 1) slideAt(e); }
   return <>
-    <header><div><h1>FrameCheck<span>.</span></h1><p>Choose the best shot. See what changed.</p></div><label className="import">+ Import photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => { void addFiles(e.target.files); e.target.value = ''; }} /></label></header>
+    <header><div><h1>FrameCheck<span>.</span></h1><p>Choose the best shot. See what changed.</p></div><label className="import">+ Import photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e => { enqueueFiles(e.target.files); e.target.value = ''; }} /></label></header>
     <main><nav aria-label="Workspace">{(['select','compare','inspect','battle'] as Mode[]).map(m => <button key={m} className={mode === m ? 'active' : ''} aria-pressed={mode === m} onClick={() => setMode(m)}>{m[0].toUpperCase()+m.slice(1)}</button>)}</nav>
       {message && <p role="alert" className="notice">{message}</p>}
+      {importing && <p role="status" className="notice">Importing selected photos…</p>}
       <div className="layout"><section className="workspace">
         <div className="section-heading"><div><p className="eyebrow">YOUR WORKSPACE</p><h2>{mode === 'select' ? 'Find your favorite' : mode === 'compare' ? 'Compare photos' : mode === 'battle' ? 'Photo Battle' : 'Inspect the evidence'}</h2></div><span className="local">● Photos stay on this device</span></div>
         {mode === 'compare' && <div className="toolbar" aria-label="Comparison mode">{([['slider','Slider'],['side','Side by side'],['toggle','Toggle'],['difference','Difference']] as [View,string][]).map(([v,label]) => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{label}</button>)}<button disabled={!A || !B} onClick={() => setSelection(previous => ({a:previous.b, b:previous.a}))}>Swap A/B</button></div>}
-        {!A ? <div className="empty"><div className="empty-icon">▧</div><h3>Your photos, your call.</h3><p>Import JPEG, PNG or WebP photos to start choosing. HEIC is not supported.</p></div> : mode === 'battle' && photos.length < 2 ? <div className="empty"><h3>Import another photo to start a battle</h3><p>Choose your favorite in each round.</p></div> : mode === 'compare' && !B ? <div className="empty"><h3>Choose another photo</h3><p>Import at least two images and assign them A and B below.</p></div> : <div className={'stage ' + ((mode === 'compare' && view === 'side') || (mode === 'battle' && !battle.done) ? 'side ' : '') + (((mode === 'select' || mode === 'inspect') && zoom > 1) || (mode === 'compare' && view !== 'difference' && (zoom > 1 || view === 'slider')) ? 'gesture' : '')} onPointerDown={stagePointerDown} onPointerMove={stagePointerMove} onPointerUp={() => {drag.current = null;}} onPointerCancel={() => {drag.current = null;}}>
+        {!A ? <div className="empty"><div className="empty-icon">▧</div><h3>Your photos, your call.</h3><p>Import JPEG, PNG or WebP photos to start choosing. HEIC is not supported.</p></div> : mode === 'battle' && photos.length < 2 ? <div className="empty"><h3>Import another photo to start a battle</h3><p>Choose your favorite in each round.</p></div> : mode === 'compare' && !B ? <div className="empty"><h3>Choose another photo</h3><p>Import at least two images and assign them A and B below.</p></div> : <div className={'stage ' + ((mode === 'compare' && view === 'side') || (mode === 'battle' && !battle.done) ? 'side ' : '') + (mode === 'compare' && view !== 'difference' && (zoom > 1 || view === 'slider') ? 'gesture' : '')} onPointerDown={stagePointerDown} onPointerMove={stagePointerMove} onPointerUp={() => {drag.current = null;}} onPointerCancel={() => {drag.current = null;}}>
           {mode === 'battle' ? champion && (battle.done ? <img src={champion.preview} alt={champion.file.name} /> : challenger && <><div className="pane"><img src={champion.preview} alt={champion.file.name} /><span>Current pick</span></div><div className="pane"><img src={challenger.preview} alt={challenger.file.name} /><span>Challenger</span></div></>) : mode !== 'compare' ? image(A) : B && (view === 'side' ? <><div className="pane">{image(A)}<span>A</span></div><div className="pane">{image(B)}<span>B</span></div></> : view === 'slider' ? <><div className="layer">{image(B)}</div><div className="layer" style={{clipPath:`inset(0 ${100-fraction}% 0 0)`}}>{image(A)}</div><div className="divider" style={{left:`${fraction}%`}} /></> : view === 'toggle' ? image(toggle ? B : A) : <Difference a={A} b={B} threshold={threshold} opacity={opacity} />)}
         </div>}
         {mode === 'battle' && photos.length > 1 && champion && <div className="controls battle-controls" aria-live="polite">{battle.done ? <><p>Battle complete. Winner: {champion.file.name}</p><button onClick={() => setBattle(startBattle(photos.map(p => p.id)))}>Restart battle</button></> : challenger && <><p>Round {battle.challenger} of {photos.length - 1} · Choose the photo you prefer.</p><button onClick={() => choosePhoto(champion.id)}>Choose current pick: {champion.file.name}</button><button onClick={() => choosePhoto(challenger.id)}>Choose challenger: {challenger.file.name}</button></>}</div>}

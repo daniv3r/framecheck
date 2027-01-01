@@ -3,3 +3,4 @@
 - 2027-01-01 | fail | x1 | exifr-node-path-stat | On Node 26 exifr's file-path reader failed in FileHandle.stat. Read fixture bytes with node:fs and pass the buffer to exifr instead.
 - 2027-01-01 | fail | x1 | canvas-transparent-source-over | Drawing B over A without clearing preserves A under B's transparent pixels. Clear between reads and compare alpha as well as color.
 - 2027-01-01 | fail | x1 | exifr-webp-unsupported | exifr 7.1.3 rejects WebP even when it contains EXIF. Keep image import and C2PA separate from the metadata-unsupported state.
+- 2027-01-01 | fail | x1 | picker-import-overlap | Dropping a picker change while decoding silently loses its files when the input resets. Snapshot the FileList synchronously and process queued batches in order.
