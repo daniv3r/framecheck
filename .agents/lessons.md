@@ -1,0 +1,1 @@
+- 2027-01-01 | fail | x1 | vite-detector-dev-reload | First lazy detector load triggered Vite dependency optimization and reloaded the page, clearing the session. Verify inference using the production build and preview server.

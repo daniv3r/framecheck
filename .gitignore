@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.orca-reports/
+output/
+.playwright-cli/
