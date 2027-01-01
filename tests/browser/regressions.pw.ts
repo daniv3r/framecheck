@@ -67,6 +67,7 @@ test('a second picker selection waits for the first decode and is imported in or
   await expect(page.getByRole('status')).toHaveText('Importing selected photos…');
   await page.locator('input[type=file]').setInputFiles({name:'second.png',mimeType:'image/png',buffer:data});
   await page.locator('input[type=file]').setInputFiles({name:'bad.txt',mimeType:'text/plain',buffer:Buffer.from('unsupported')});
+  await page.locator('input[type=file]').setInputFiles({name:'corrupt.png',mimeType:'image/png',buffer:Buffer.from('not a PNG')});
   await page.locator('input[type=file]').setInputFiles({name:'third.png',mimeType:'image/png',buffer:data});
   await page.evaluate(() => (window as any).finishFirstDecode());
   await expect(page.getByRole('button', {name:'Remove first.png'})).toBeVisible();
@@ -74,6 +75,7 @@ test('a second picker selection waits for the first decode and is imported in or
   await expect(page.getByRole('button', {name:'Remove third.png'})).toBeVisible();
   await expect(page.locator('.card strong')).toHaveText(['first.png', 'second.png', 'third.png']);
   await expect(page.getByRole('alert')).toContainText('bad.txt: unsupported format');
+  await expect(page.getByRole('alert')).toContainText('corrupt.png: could not decode');
   await expect(page.getByRole('status')).toHaveCount(0);
 });
 
@@ -107,6 +109,33 @@ test('WebP metadata shows an unsupported state while the file remains available 
   await expect(page.getByText('Metadata inspection is not supported for WebP files.')).toBeVisible();
   await expect(page.getByRole('button', {name:'Check Content Credentials'})).toBeVisible();
   await expect(page.getByText('Metadata could not be parsed.')).toHaveCount(0);
+});
+
+test('keyboard focus stays on the Content Credentials control during and after a check', async ({ page }) => {
+  let releaseWasm!: () => void;
+  const wasmGate = new Promise<void>(resolve => { releaseWasm = resolve; });
+  await page.route('**/*.wasm', async route => { await wasmGate; await route.continue(); });
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles('tests/fixtures/original.png');
+  await page.getByRole('button', {name:'Inspect', exact:true}).click();
+  const section = page.getByRole('region', {name:'Content Credentials'});
+  const status = section.getByRole('status');
+  await expect(status).toHaveText('');
+  const statusElement = await status.elementHandle();
+  expect(statusElement).not.toBeNull();
+  const check = page.getByRole('button', {name:'Check Content Credentials'});
+  await expect(check).toHaveAttribute('aria-disabled', 'false');
+  await check.focus();
+  await page.keyboard.press('Enter');
+  await expect(status).toHaveText('Checking Content Credentials…');
+  expect(await status.evaluate((node, original) => node === original, statusElement)).toBe(true);
+  await expect(page.getByRole('button', {name:'Checking Content Credentials…'})).toBeFocused();
+  await expect(page.getByRole('button', {name:'Checking Content Credentials…'})).toHaveAttribute('aria-disabled', 'true');
+  releaseWasm();
+  await expect(status).toHaveText('No embedded manifest found. Remote manifests were not checked.', {timeout:30000});
+  expect(await status.evaluate((node, original) => node === original, statusElement)).toBe(true);
+  await expect(page.getByRole('button', {name:'Check again'})).toBeFocused();
+  await expect(page.getByRole('button', {name:'Check again'})).toHaveAttribute('aria-disabled', 'false');
 });
 
 test('C2PA verifies fixture integrity without requesting another origin', async ({ page }) => {
